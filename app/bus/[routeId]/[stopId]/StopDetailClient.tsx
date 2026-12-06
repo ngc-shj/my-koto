@@ -176,18 +176,6 @@ export default function StopDetailClient({
     : back.hrefBase;
   const subtitleHref = `${subtitle.hrefBase}${variantSuffix}`;
 
-  const effectiveDirection = useMemo<DirectionView>(() => {
-    if (variantChoice === ALL_VARIANTS) return direction;
-    const v = variantsAtStop.find((x) => x.variantId === variantChoice);
-    if (v == null) return direction;
-    return {
-      ...direction,
-      headsign: v.headsign,
-      shapes: v.shapes,
-      stops: v.stops,
-    };
-  }, [direction, variantChoice, variantsAtStop]);
-
   const departuresForView = useMemo<readonly Departure[]>(() => {
     const raw = timetable[resolvedCategory];
     if (variantChoice === ALL_VARIANTS) return raw;
@@ -221,6 +209,44 @@ export default function StopDetailClient({
       variantDeparturesByDay.get(variantId)?.[resolvedCategory] ?? false,
     [variantDeparturesByDay, resolvedCategory],
   );
+
+  // The map mirrors the timetable filter, including the day axis. For a
+  // single variant we swap in its geometry. For "すべて" we union only
+  // the variants that actually run on the selected day — otherwise the
+  // map would draw a polyline for a route the visitor can't even pick
+  // (e.g. a Sunday-only variant showing up on a weekday). Falls back to
+  // the direction's merged shapes when the direction has no variants.
+  const effectiveDirection = useMemo<DirectionView>(() => {
+    if (variantChoice !== ALL_VARIANTS) {
+      const v = variantsAtStop.find((x) => x.variantId === variantChoice);
+      if (v != null) {
+        return {
+          ...direction,
+          headsign: v.headsign,
+          shapes: v.shapes,
+          stops: v.stops,
+        };
+      }
+    }
+    if (variantsAtStop.length === 0) return direction;
+    const active = variantsAtStop.filter((v) =>
+      isVariantAvailable(v.variantId),
+    );
+    if (active.length === 0) return direction;
+    const seenStops = new Set<string>();
+    const stops = active
+      .flatMap((v) => v.stops)
+      .filter((s) => {
+        if (seenStops.has(s.stopId)) return false;
+        seenStops.add(s.stopId);
+        return true;
+      });
+    return {
+      ...direction,
+      shapes: active.flatMap((v) => v.shapes),
+      stops,
+    };
+  }, [direction, variantChoice, variantsAtStop, isVariantAvailable]);
 
   // When the day picker moves the visitor onto a day the currently
   // selected variant doesn't run, fall back to "all" so they always
